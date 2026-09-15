@@ -52,6 +52,15 @@ debugger() {
     fi
 }
 
+if [ -d "/boot/firmware" ]; then
+    CONFIG_FILE="/boot/firmware/config.txt"
+elif [ -d "/boot" ]; then
+    CONFIG_FILE="/boot/config.txt"
+else
+    echo "ERROR: Boot not found"
+    exit 1
+fi
+
 # Is it Raspberry Pi 3? It isn't officially supported but let's pretend it is R4.
 if grep -q "Raspberry Pi 3 Model B Rev 1.2" /proc/cpuinfo; then
     if [ "$BRIEF_OUTPUT" -ne 0 ];then
@@ -117,7 +126,7 @@ elif grep -q "Raspberry Pi Compute Module 4" /proc/cpuinfo; then
             else
                 echo "Model:                WLAN Pi M4+"
                 echo "Main board:           Mcuzone M4+"
-                if grep -q -E "^\s*otg_mode=1" /boot/config.txt && [ $(lsusb | wc -l) -gt 1 ]; then
+                if grep -q -E "^\s*otg_mode=1" $CONFIG_FILE && [ $(lsusb | wc -l) -gt 1 ]; then
                     echo "USB mode:             Host - Bluetooth and USB-A ports enabled"
                 else
                     echo "USB mode:             OTG - Bluetooth and USB-A ports disabled"
@@ -138,41 +147,37 @@ elif grep -q "Raspberry Pi Compute Module 4" /proc/cpuinfo; then
         fi
         debugger "End script now. Platform is M4+ prototype with PCIe packet switch."
 
-    # Is it M4?
-    elif [ $LSPCI_LINES -le 2 ]; then
-        debugger "Found 2 or less lines in lspci"
-
-        # Check for HDMI (M4 has HDMI port where other platforms like Go lack)
-        if lsmod | grep -q "hdmi"; then
-            HDMI_STATUS=0
+    # Is it M4+ that we cannot probe directly? Unprivileged users (e.g. wlanpi-stats
+    # at SSH login) cannot open /dev/i2c-1 to detect the Mcuzone EEPROM, and in OTG
+    # mode the USB hub is not visible either, so trust the model cached at boot by
+    # wlanpi-config-at-startup.sh running as root
+    elif [ ! -r /dev/i2c-1 ] && grep -q "M4+" /etc/wlanpi-model 2>/dev/null; then
+        debugger "Cannot access i2c bus, using cached model from /etc/wlanpi-model"
+        if [ "$BRIEF_OUTPUT" -ne 0 ]; then
+            echo "M4+"
         else
-            HDMI_STATUS=1
-        fi
-
-        if [ $HDMI_STATUS -eq 0 ]; then
-            debugger "HDMI module found loaded"
-            # HDMI module is loaded (status 0)
-            if [ "$BRIEF_OUTPUT" -ne 0 ]; then
-                echo "M4"
+            echo "Model:                WLAN Pi M4+"
+            echo "Main board:           Mcuzone M4+"
+            if grep -q -E "^\s*otg_mode=1" $CONFIG_FILE && [ $(lsusb | wc -l) -gt 1 ]; then
+                echo "USB mode:             Host - Bluetooth and USB-A ports enabled"
             else
-                echo "Model:                WLAN Pi M4"
-                echo "Main board:           Mcuzone M4"
+                echo "USB mode:             OTG - Bluetooth and USB-A ports disabled"
             fi
-            debugger "End script now. Platform is M4."
-        else
-            debugger "HDMI module not found, expected for M4 platform"
-            echo "Unknown platform"
         fi
+        debugger "End script now. Platform is M4+ from cached model."
 
-    # Unknown platform based on CM4
+    # Assume M4
     else
-        echo "Unknown platform"
+            # HDMI module is loaded (status 0)
+        if [ "$BRIEF_OUTPUT" -ne 0 ]; then
+            echo "M4"
+        else
+            echo "Model:                WLAN Pi M4"
+            echo "Main board:           Mcuzone M4"
+        fi
+        debugger "End script now. Platform is M4."
     fi
-else
-    # Unknown platform not based on CM4 nor RPi4
-    echo "Unknown platform"
 fi
-
 # List installed adapters
 USB_WIFI_ADAPTER=$(lsusb | grep -i -E "Wireless|Wi-Fi|Wi_Fi|WiFi" | grep -v -E "0489:e0e2|0e8d:0608" | cut -d " " -f 6-)
 M2_WIFI_ADAPTER=$(lspci -nn | grep -i -E "Wireless|Wi-Fi|Wi_Fi|WiFi" | cut -d ":" -f 3- | cut -c 2-)

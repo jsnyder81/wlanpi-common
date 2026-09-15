@@ -1,3 +1,71 @@
+wlanpi-common (1.1.47) unstable; urgency=medium
+
+  * wlanpi-reg-domain: drop the removed /etc/default/crda dependency (gone in
+    Debian bookworm+). Apply the domain immediately with "iw reg set", verify
+    the kernel accepted it (unknown codes are silently ignored), and only then
+    persist it via /etc/modprobe.d/wlanpi-regdomain.conf (cfg80211
+    ieee80211_regdom). Only update hostapd country_code for installed modes
+    instead of hard-failing when a mode config is absent. (#47)
+
+ -- Josh Schmelzle <josh@joshschmelzle.com>  Wed, 15 Jul 2026 02:03:16 -0400
+
+wlanpi-common (1.1.46) unstable; urgency=medium
+
+  * publicip: fast DNS pre-check with distinct "DNS unreachable" / "DNS failed"
+    states so the FPMS screen shows the cause and fails in ~2s instead of ~20s
+  * CI: do not post to Slack from fork PRs (secrets are unavailable there)
+
+ -- Josh Schmelzle <josh@joshschmelzle.com>  Mon, 13 Jul 2026 15:49:39 -0400
+
+wlanpi-common (1.1.45) unstable; urgency=medium
+
+  * Rebuild to publish packages for Debian trixie to packagecloud
+
+ -- Josh Schmelzle <josh@joshschmelzle.com>  Thu, 09 Jul 2026 23:26:39 -0400
+
+wlanpi-common (1.1.44+trixie1) unstable; urgency=medium
+
+  * Fix M4+ reported as M4 by wlanpi-stats in OTG mode: unprivileged
+    callers of wlanpi-model cannot open /dev/i2c-1 to probe the Mcuzone
+    EEPROM, and in OTG mode the USB hub fallback check fails too because
+    the host controller is off; fall back to the model cached in
+    /etc/wlanpi-model, which wlanpi-config-at-startup.sh rewrites as
+    root on every boot
+  * Fix M4+ OTG mode switching: set otg_mode=0 explicitly instead of
+    commenting the line out (recent CM4 firmware defaults to XHCI/host,
+    leaving the DWC2 node disabled with no gadget UDC), and toggle the
+    dwc2 overlay dr_mode between otg and host alongside otg_mode
+  * Fix M4+ boot-time race in otg_link_active: wait up to 30s (was 5s)
+    and treat UDC state "configured" as link-up, so the OTG boot is not
+    incorrectly reverted to host mode before the host has enumerated
+  * Fix ipconfig.sh DHCP and speed/duplex reporting on trixie
+  * Add deviceID for QCA WCN785x (#69)
+  * M4 model detection default (#67)
+
+ -- Jake Snyder <jsnyder81@gmail.com>  Fri, 03 Jul 2026 03:01:11 +0000
+
+wlanpi-common (1.1.43) unstable; urgency=medium
+
+  * Add support for 6 GHz LPI/SP identification and references to band. (#65)
+
+ -- Josh Schmelzle <josh@joshschmelzle.com>  Mon, 16 Feb 2026 14:17:32 -0700
+
+wlanpi-common (1.1.42) unstable; urgency=medium
+
+  * Implement channel width reporting (#64)
+  * Ensure regulatory domain input is set to uppercase (#63)
+
+ -- Josh Schmelzle <josh@joshschmelzle.com>  Mon, 16 Feb 2026 09:10:59 -0700
+
+wlanpi-common (1.1.41) unstable; urgency=medium
+
+  * Handle config file location variance for config location (#62)
+  * Adding user input to debugger function (#60)
+  * Remove bullseye from GH actions on main branch (#58)
+  * Remove wconsole mode from wlanpi-common (#56)
+
+ -- Josh Schmelzle <josh@joshschmelzle.com>  Sun, 15 Feb 2026 19:08:37 -0700
+
 wlanpi-common (1.1.40) unstable; urgency=medium
 
   * improve wifichannel.sh for U4 and U5-U8 display
