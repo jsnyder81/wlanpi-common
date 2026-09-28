@@ -1,38 +1,28 @@
 #!/bin/bash
 # Checks reachability of default gateway, internet connectivity, DNS resolution, arpings default gateway
 
+# --- Variables ---
+# A private directory per run: the checks below write several files, and a
+# predictable path in the shared /tmp can be pre-created as a symlink for this
+# (root) script to follow.
+TMPDIR="$(mktemp -d)"
+
 # --- Clean up ---
 function cleanup () {
-  rm -r "$TMPDIR" &>/dev/null
+  [ -n "$TMPDIR" ] && rm -r "$TMPDIR" &>/dev/null
 }
-#Clean up now
-cleanup
-
-# --- Variables ---
-TMPDIR="/tmp/reachability"
+trap cleanup EXIT
 DEFAULTGATEWAY=$(ip route | grep "default" | grep -E -o "([0-9]{1,3}[\.]){3}[0-9]{1,3}" | head -n1)
 DGINTERFACE=$(ip route | grep "default" | head -n1 | cut -d ' ' -f5)
-DNSSERVERCOUNT=$(cat /etc/resolv.conf | grep "nameserver" | cut -d ' ' -f2 | wc -l)
-
-if [ "$DNSSERVERCOUNT" -eq 1 ]; then
-  DNSSERVER1=$(cat /etc/resolv.conf | grep "nameserver" -m1 | cut -d ' ' -f2)
-fi
-
-if [ "$DNSSERVERCOUNT" -eq 2 ]; then
-  DNSSERVER1=$(cat /etc/resolv.conf | grep "nameserver" -m1 | cut -d ' ' -f2)
-  DNSSERVER2=$(cat /etc/resolv.conf | grep "nameserver" | head -2 | tail -1 | cut -d ' ' -f2)
-fi
-
-if [ "$DNSSERVERCOUNT" -gt 2 ]; then
-  DNSSERVER1=$(cat /etc/resolv.conf | grep "nameserver" -m1 | cut -d ' ' -f2)
-  DNSSERVER2=$(cat /etc/resolv.conf | grep "nameserver" | head -2 | tail -1 | cut -d ' ' -f2)
-  DNSSERVER3=$(cat /etc/resolv.conf | grep "nameserver" | head -3 | tail -1 | cut -d ' ' -f2)
-fi
+RESOLV_CONF="${RESOLV_CONF:-/etc/resolv.conf}"
+# First three real nameserver lines; NetworkManager's "# NOTE: ... nameservers."
+# comments and commented-out servers are skipped
+read -r DNSSERVER1 DNSSERVER2 DNSSERVER3 _ < <(awk '$1 == "nameserver" {printf "%s ", $2}' "$RESOLV_CONF")
 
 # --- Checks ---
 #Prevent multiple instances of the script to run at the same time
-for pid in $(pidof -x $0); do
-  if [ $pid != $$ ]; then
+for pid in $(pidof -x "$0"); do
+  if [ "$pid" != "$$" ]; then
     echo "Another instance of the script is already running. Wait for it to finish first."
     exit 1
   fi
@@ -44,7 +34,6 @@ if [ ! "$DEFAULTGATEWAY" ]; then
 fi
 
 # --- Start tests ---
-mkdir "$TMPDIR" &>/dev/null
 
 { timeout 2 ping -c1 -W2 -4 -q google.com; } &> "$TMPDIR/pinggoogle.txt" &
 { timeout 2 curl -s -L www.google.com | grep "google.com" &>/dev/null; echo $?; } &> "$TMPDIR/browsegoogle.txt" &

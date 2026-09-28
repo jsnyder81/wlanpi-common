@@ -10,6 +10,10 @@ on:
     paths:
       - 'debian/changelog'
 
+permissions:
+  contents: read
+  actions: read
+
 jobs:
   sbuild:
     name: sbuild ${{ matrix.distro }}+${{ matrix.arch }}
@@ -61,17 +65,17 @@ jobs:
           echo "Pushing ${DEB_PACKAGE} to ${target}"
           out=$(package_cloud push "${target}" "${DEB_PACKAGE}" 2>&1) || true
           echo "${out}"
-          echo "${out}" | grep -q "success!"
+          echo "${out}" | grep -q "Pushing .*success!"
 
   slack-workflow-status:
     if: ${{ always() && github.repository_owner == 'WLAN-Pi' && ! github.event.pull_request.head.repo.fork }}
     name: Post Workflow Status to Slack
     needs:
       - sbuild
-    runs-on: 'ubuntu-22.04'
+    runs-on: 'ubuntu-24.04'
     steps:
       - name: Slack Workflow Notification
-        uses: Gamesight/slack-workflow-status@master
+        uses: Gamesight/slack-workflow-status@2e709ce51fd47f02b7221db8547e6e6f49f81f1d # v2.0.0
         with:
           repo_token: ${{ secrets.GITHUB_TOKEN }}
           slack_webhook_url: ${{ secrets.SLACK_WEBHOOK_URL }}

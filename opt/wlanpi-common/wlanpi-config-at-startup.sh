@@ -54,6 +54,74 @@ debugger() {
     fi
 }
 
+# Reboot reasons have to reach the journal by default. Diagnosing the
+# unnecessary-reboot report needed debug output enabled and the problem
+# reproduced, which is exactly what we cannot ask of a user.
+log_reason() {
+    logger "wlanpi-config-at-startup: $1"
+    debugger "$1"
+}
+
+# Count USB devices from sysfs instead of lsusb: lsusb reads the
+# string-descriptor attributes (e.g. /sys/bus/usb/devices/*/product) which
+# block for tens of seconds while a hub port retries enumeration. The sysfs
+# count is identical (root hubs plus downstream devices) and still sees the
+# hub, so host mode is detected even while a port is stuck.
+usb_device_count() {
+    find /sys/bus/usb/devices -maxdepth 1 -mindepth 1 ! -name "*:*" 2>/dev/null | wc -l
+}
+
+# BCM2711 needs a constrained inbound PCIe window for adapters with a 32-bit
+# DMA mask. Apply the same conditional policy to every CM4-based WLAN Pi.
+# IDs come from sysfs, the same files lspci reads: pciutils is not a
+# dependency of this package, and without it every card looked unmatched.
+configure_pcie_32bit_dma() {
+    local dev vendor device class id ids="" card=0 match=0
+    for dev in "${PCI_DEVICES_DIR:-/sys/bus/pci/devices}"/*; do
+        # Each read is guarded: a device can vanish mid-loop (a failing link),
+        # and an unguarded failure would abort this set -e script.
+        vendor=$(cat "$dev/vendor" 2>/dev/null) || continue
+        device=$(cat "$dev/device" 2>/dev/null) || continue
+        class=$(cat "$dev/class" 2>/dev/null) || class=""
+        id="${vendor#0x}:${device#0x}"
+        ids="$ids $id"
+        # Bridges (root port, the Pro's PCIe switch) and the Pro's onboard
+        # VL805 USB controller are always there; anything else is a card.
+        case "$class" in 0x0604*) continue ;; esac
+        if [ "$id" != "1106:3483" ] || [ "${BOARD:-}" != "WLAN Pi Pro" ]; then
+            card=1
+        fi
+    done
+    if echo "$ids" | grep -q -E "14c3:0608|14c3:0616|14c3:7925|17cb:1107"; then
+        match=1
+    fi
+    if [ "$match" -eq 0 ] && [ "$card" -eq 0 ]; then
+        # An empty slot and a fitted card whose PCIe link failed look the same,
+        # and neither needs the overlay changed; toggling it only added a
+        # reboot. A card that stopped linking needs a power cycle, since a
+        # reboot keeps it powered.
+        log_reason "no PCIe card found, leaving pcie-32bit-dma unchanged; if an M.2 radio is fitted, remove power to reset it" || true
+        return 0
+    fi
+    if [ "$match" -eq 1 ]; then
+        if ! sed -n '/\[cm4\]/,/\[*\]/p' "$CONFIG_FILE" | grep -q "^\s*dtoverlay=pcie-32bit-dma"; then
+            debugger "pcie-32bit-dma overlay not enabled in cm4 config section, enabling it now"
+            if sed -n '/\[cm4\]/,/\[*\]/p' "$CONFIG_FILE" | grep -q "^\s*#dtoverlay=pcie-32bit-dma"; then
+                sed -i "s/^\s*#dtoverlay=pcie-32bit-dma/dtoverlay=pcie-32bit-dma/" "$CONFIG_FILE"
+            else
+                sed -i "s/\[cm4\]/&\n# Allows PCIe adapters with 32-bit DMA masks to work\ndtoverlay=pcie-32bit-dma\n/" "$CONFIG_FILE"
+            fi
+            REQUIRES_REBOOT=1
+        else
+            debugger "pcie-32bit-dma overlay is already enabled, no action needed"
+        fi
+    elif sed -n '/\[cm4\]/,/\[*\]/p' "$CONFIG_FILE" | grep -q "^\s*dtoverlay=pcie-32bit-dma"; then
+        debugger "pcie-32bit-dma is enabled but no matching PCIe adapter is present, disabling it now"
+        sed -i "s/^\s*dtoverlay=pcie-32bit-dma/#dtoverlay=pcie-32bit-dma/" "$CONFIG_FILE"
+        REQUIRES_REBOOT=1
+    fi
+}
+
 # Set baud rate for WLAN Pi Go discover port
 stty -F /dev/ttyAMA0 115200 2>/dev/null || true
 
@@ -61,7 +129,25 @@ stty -F /dev/ttyAMA0 115200 2>/dev/null || true
 SPECS=$(wlanpi-model)
 MODEL=$(echo "$SPECS" | grep "Model:" | cut -d ":" -f2 | xargs)
 BOARD=$(echo "$SPECS" | grep "Main board:" | cut -d ":" -f2 | xargs)
+
+if [ -z "$MODEL" ]; then
+    echo "ERROR: wlanpi-model returned no model" >&2
+    exit 1
+fi
+
+# Publish the model before platform changes can restart services or reboot.
+MODEL_CACHE_TMP=$(mktemp /etc/.wlanpi-model.XXXXXX)
+trap 'rm -f "$MODEL_CACHE_TMP"' EXIT
+printf '%s\n' "$MODEL" > "$MODEL_CACHE_TMP"
+chmod 0644 "$MODEL_CACHE_TMP"
+mv -- "$MODEL_CACHE_TMP" /etc/wlanpi-model
+trap - EXIT
+
 debugger "Detected WLAN Pi board: $BOARD"
+
+case "$BOARD" in
+    "Mcuzone M4" | "Mcuzone M4+" | "WLAN Pi Pro") configure_pcie_32bit_dma ;;
+esac
 
 ########## R4 ##########
 
@@ -129,7 +215,6 @@ if [[ "$BOARD" == "Mcuzone M4" ]]; then
     if [ ! -f "$WAVESHARE_FILE" ]; then
         debugger "Creating Waveshare file to enable display and buttons"
         touch "$WAVESHARE_FILE"
-        systemctl restart wlanpi-fpms.service
     else
         debugger "Waveshare file already exists, no action needed"
     fi
@@ -173,27 +258,6 @@ if [[ "$BOARD" == "Mcuzone M4" ]]; then
         debugger "USB mode is already set to host mode, no action needed"
     fi
 
-    # Enable pcie-32bit-dma overlay for MediaTek and QCA M.2 Wi-Fi adapters to work
-    if lspci -nn | grep -q -E "14c3:0608|14c3:0616|14c3:7925|17cb:1107"; then
-        if ! sed -n '/\[cm4\]/,/\[*\]/p' $CONFIG_FILE | grep -q "^\s*dtoverlay=pcie-32bit-dma"; then
-            debugger "pcie-32bit-dma overlay not enabled in cm4 config section, enabling it now"
-            if sed -n '/\[cm4\]/,/\[*\]/p' $CONFIG_FILE | grep -q "^\s*#dtoverlay=pcie-32bit-dma"; then
-                sed -i "s/^\s*#dtoverlay=pcie-32bit-dma/dtoverlay=pcie-32bit-dma/" $CONFIG_FILE
-            else
-                sed -i "s/\[cm4\]/&\n# Allows MT7921K adapter to work with 64-bit kernel\ndtoverlay=pcie-32bit-dma\n/" $CONFIG_FILE
-            fi
-            REQUIRES_REBOOT=1
-        else
-            debugger "pcie-32bit-dma overlay is already enabled, no action needed"
-        fi
-    else
-        if sed -n '/\[cm4\]/,/\[*\]/p' $CONFIG_FILE | grep -q "^\s*dtoverlay=pcie-32bit-dma"; then
-            debugger "pcie-32bit-dma is enabled but non-MediaTek M.2 adapter is used, disabling 32-bit DMA overlay now"
-            sed -i "s/^\s*dtoverlay=pcie-32bit-dma/#dtoverlay=pcie-32bit-dma/" $CONFIG_FILE
-            REQUIRES_REBOOT=1
-        fi
-    fi
-
     # Disable RTC
     if grep -q -E "^\s*dtoverlay=i2c-rtc,pcf85063a,addr=0x51" $CONFIG_FILE; then
         debugger "RTC is enabled, disabling it now"
@@ -225,7 +289,7 @@ if [[ "$BOARD" == "Mcuzone M4+" ]]; then
         # Allow time for the USB gadget service to bind the UDC and for the
         # attached host to enumerate at boot; judging too early causes a
         # false "OTG isn't working" and an unwanted flip back to host mode
-        for i in {1..30}; do
+        for _ in {1..30}; do
             # Host has enumerated and configured our gadget - definitive
             # sign the OTG link works, even before any IP traffic flows
             udc_state=$(cat /sys/class/udc/*/state 2>/dev/null | head -n 1)
@@ -252,7 +316,6 @@ if [[ "$BOARD" == "Mcuzone M4+" ]]; then
     if [ ! -f "$WAVESHARE_FILE" ]; then
         debugger "Creating Waveshare file to enable display and buttons"
         touch "$WAVESHARE_FILE"
-        systemctl restart wlanpi-fpms.service
     else
         debugger "Waveshare file already exists, no action needed"
     fi
@@ -264,27 +327,6 @@ if [[ "$BOARD" == "Mcuzone M4+" ]]; then
         REQUIRES_REBOOT=1
     else
         debugger "Fan controller is already disabled, no action needed"
-    fi
-
-    # Enable pcie-32bit-dma overlay for MediaTek M.2 Wi-Fi adapters to work
-    if lspci -nn | grep -q -E "14c3:0608|14c3:0616|14c3:7925"; then
-        if ! sed -n '/\[cm4\]/,/\[*\]/p' $CONFIG_FILE | grep -q "^\s*dtoverlay=pcie-32bit-dma"; then
-            debugger "pcie-32bit-dma overlay not enabled in cm4 config section, enabling it now"
-            if sed -n '/\[cm4\]/,/\[*\]/p' $CONFIG_FILE | grep -q "^\s*#dtoverlay=pcie-32bit-dma"; then
-                sed -i "s/^\s*#dtoverlay=pcie-32bit-dma/dtoverlay=pcie-32bit-dma/" $CONFIG_FILE
-            else
-                sed -i "s/\[cm4\]/&\n# Allows MT7921K adapter to work with 64-bit kernel\ndtoverlay=pcie-32bit-dma\n/" $CONFIG_FILE
-            fi
-            REQUIRES_REBOOT=1
-        else
-            debugger "pcie-32bit-dma overlay is already enabled, no action needed"
-        fi
-    else
-        if sed -n '/\[cm4\]/,/\[*\]/p' $CONFIG_FILE | grep -q "^\s*dtoverlay=pcie-32bit-dma"; then
-            debugger "pcie-32bit-dma is enabled but non-MediaTek M.2 adapter is used, disabling 32-bit DMA overlay now"
-            sed -i "s/^\s*dtoverlay=pcie-32bit-dma/#dtoverlay=pcie-32bit-dma/" $CONFIG_FILE
-            REQUIRES_REBOOT=1
-        fi
     fi
 
     # Disable RTC
@@ -305,19 +347,25 @@ if [[ "$BOARD" == "Mcuzone M4+" ]]; then
         debugger "Battery gauge is already disabled, no action needed"
     fi
 
-    # Detect host/OTG USB mode switch position and change USB mode if needed
-    if [ $(lsusb | wc -l) -eq 1 ]; then
-        debugger "Detected 1 line in lsusb output"
+    # Detect host/OTG USB mode switch position and change USB mode if needed.
+    if [ "$(usb_device_count)" -eq 1 ]; then
+        debugger "Detected 1 USB device"
 
         if otg_link_active; then
-            debugger "Operating correctly in USB OTG mode, do nothing"
+            log_reason "Operating correctly in USB OTG mode, no action needed"
         elif grep -q -E "^\s*otg_mode=1" $CONFIG_FILE ; then
-                debugger "Host mode is enabled in configuration but isn't working"
-                if [ -f /etc/wlanpi-stay-in-host-mode ]; then
-                    debugger "Staying in host mode and removing force host mode file"
+                # otg_link_active() waits up to 30 seconds for the gadget. The
+                # hub can enumerate during that wait, which means host mode is
+                # fine and flipping to OTG would reboot for nothing, so re-read
+                # the topology before acting on the earlier count.
+                if [ "$(usb_device_count)" -gt 1 ]; then
+                    log_reason "USB host mode is working, no action needed"
+                    rm -f /etc/wlanpi-stay-in-host-mode
+                elif [ -f /etc/wlanpi-stay-in-host-mode ]; then
+                    log_reason "Staying in host mode and removing force host mode file"
                     rm -f /etc/wlanpi-stay-in-host-mode
                 else
-                    debugger "Switching to OTG mode and rebooting now"
+                    log_reason "Host mode is enabled in configuration but not working; switching to OTG mode and rebooting"
                     # otg_mode must be explicitly 0: commenting the line out is
                     # not enough because recent CM4 firmware defaults to routing
                     # USB to the XHCI host controller, which leaves the DWC2
@@ -329,8 +377,7 @@ if [[ "$BOARD" == "Mcuzone M4+" ]]; then
                     reboot
                 fi
         elif ! grep -q -E "^\s*otg_mode=1" $CONFIG_FILE ; then
-                debugger "OTG mode is enabled in configuration but isn't working"
-                debugger "Switching to host mode and rebooting now"
+                log_reason "OTG mode is enabled in configuration but not working; switching to host mode and rebooting"
                 if grep -q -E "^\s*(#\s*)?otg_mode=" $CONFIG_FILE; then
                     debugger "Setting otg_mode=1 to enable host mode"
                     sed -i "s/^\s*#\?\s*otg_mode=[01]/otg_mode=1/" $CONFIG_FILE
@@ -344,8 +391,9 @@ if [[ "$BOARD" == "Mcuzone M4+" ]]; then
                 reboot
         fi
     else
-        # Two or more lines in lsusb mean that host mode is working fine
-        debugger "Operating correctly in USB host mode, do nothing"
+        # More than one USB device means the hub is enumerated, so host mode
+        # is working fine.
+        log_reason "USB host mode is working, no action needed"
         rm -f /etc/wlanpi-stay-in-host-mode
     fi
 fi
@@ -405,11 +453,9 @@ if [[ "$BOARD" == "WLAN Pi Pro" ]]; then
     fi
 fi
 
-# Set model
-echo "$MODEL" > /etc/wlanpi-model
-
 # Reboot if required
 if [ "$REQUIRES_REBOOT" -gt 0 ]; then
+    log_reason "Reboot required to apply configuration changes; rebooting now"
     echo "Reboot required, rebooting now"
     reboot
 fi

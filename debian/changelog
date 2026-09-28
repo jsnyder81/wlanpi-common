@@ -1,3 +1,169 @@
+wlanpi-common (1.1.61) unstable; urgency=medium
+
+  * Stop renaming the Intel BE200 v92 firmware
+    (iwlwifi-gl-c0-fm-c0-92.ucode) at boot. The trixie kernels load
+    c102-c106 for the BE200 and never ask for v92, so the udev rule did
+    nothing except make `dpkg --verify` report wlanpi-linux-firmware as
+    modified. Upgrading removes the rule and puts the firmware file back
+    (#129).
+  * Remove the wlanpi-iwlwifi-ucode-92 command, which only managed that
+    rule (#129).
+
+ -- Josh Schmelzle <josh@joshschmelzle.com>  Fri, 25 Sep 2026 11:32:31 -0400
+
+wlanpi-common (1.1.60) unstable; urgency=medium
+
+  * Stop toggling pcie-32bit-dma when no PCIe card is on the bus. An
+    empty M.2 slot, or a card whose PCIe link failed until power was
+    removed, used to disable the overlay and reboot, and then re-enable
+    it and reboot again (#118).
+  * Read PCIe IDs from sysfs instead of lspci. pciutils is not a
+    dependency, and without it every card looked unmatched, so the
+    overlay was switched off even for cards that need it (#118).
+  * Ship behaviour, parity and on-device boot tests for pcie-32bit-dma
+    under /opt/wlanpi-common/tests. The device test reboots the device;
+    it warns and waits 10 seconds for Ctrl-C first (#118).
+  * wlanpi-reg-domain set no longer asks to reboot. The domain already
+    applies immediately. A profiler running as the wlanpi-profiler
+    service is restarted so it picks up the new country code; one started
+    through wlanpi-core or by hand keeps the old code until restarted
+    (#117).
+  * Show only real nameserver lines in the eth0 IP config. The resolver
+    comment NetworkManager adds after a third DNS server no longer
+    appears as a DNS entry in FPMS, the webui and the API (#116).
+  * The reachability check no longer tests a commented-out nameserver
+    line as the primary DNS, and handles tab-separated entries (#116).
+
+ -- Josh Schmelzle <josh@joshschmelzle.com>  Fri, 25 Sep 2026 03:29:02 -0400
+
+wlanpi-common (1.1.59) unstable; urgency=medium
+
+  * Advertise _http._tcp on port 80 again, alongside _https._tcp on
+    31415, so WiFi Explorer, Airtool and the WLAN Pi app find the WLAN
+    Pi with its model and version instead of only its hostname (#113).
+  * Generate the mDNS service file at avahi start instead of shipping it
+    as a conffile the boot script rewrote, so upgrades that change it no
+    longer stop at a conffile prompt. A locally modified old file is kept
+    as wlanpi_announce.service.dpkg-bak.
+  * Advertise only the VERSION line of /etc/wlanpi-release, so an image
+    that also records its CODENAME there keeps a correct version in
+    mDNS.
+
+ -- Josh Schmelzle <josh@joshschmelzle.com>  Thu, 24 Sep 2026 13:00:34 -0400
+
+wlanpi-common (1.1.58) unstable; urgency=medium
+
+  * Keep the 127.0.1.1 line in /etc/hosts in sync with the hostname.
+    wlanpi-hostname now edits only that line (keeping other names on it),
+    replaces the file atomically, repairs the line on the next boot when a
+    rename was interrupted (e.g. by a first-boot reboot), and rejects
+    invalid hostnames.
+
+ -- Josh Schmelzle <josh@joshschmelzle.com>  Wed, 23 Sep 2026 01:11:35 -0400
+
+wlanpi-common (1.1.57) unstable; urgency=medium
+
+  * Drop IPv6 multicast in ufw without logging it, so discovery traffic
+    such as UniFi on UDP 10001 no longer floods dmesg with [UFW BLOCK].
+
+ -- Josh Schmelzle <josh@joshschmelzle.com>  Wed, 23 Sep 2026 00:58:35 -0400
+
+wlanpi-common (1.1.56) unstable; urgency=medium
+
+  * Apply the conditional PCIe 32-bit DMA workaround to WLAN Pi Pro so
+    supported MediaTek and QCA adapters can initialize on CM4.
+
+ -- Josh Schmelzle <josh@joshschmelzle.com>  Tue, 22 Sep 2026 22:15:00 -0400
+
+wlanpi-common (1.1.55) unstable; urgency=medium
+
+  * Migrate GPIO utilities from raspi-gpio to pinctrl and restore unprivileged
+    gpiomem access after package installation.
+
+ -- Josh Schmelzle <josh@joshschmelzle.com>  Tue, 22 Sep 2026 21:15:00 -0400
+
+wlanpi-common (1.1.54) unstable; urgency=medium
+
+  * Restore LLDP/CDP discovery at service startup, follow kernel link events
+    through journald, and prevent concurrent captures deleting each other.
+
+ -- Josh Schmelzle <josh@joshschmelzle.com>  Tue, 22 Sep 2026 16:15:00 -0400
+
+wlanpi-common (1.1.53) unstable; urgency=medium
+
+  * Create the gpio and spi groups used by Raspberry Pi udev rules and grant
+    the wlanpi user access to both groups.
+  * Run the optional IRTT server as wlanpi through a package-owned systemd
+    drop-in, replacing the matching legacy image override when present.
+
+ -- Josh Schmelzle <josh@joshschmelzle.com>  Tue, 22 Sep 2026 15:30:00 -0400
+
+wlanpi-common (1.1.52) unstable; urgency=medium
+
+  * Publish /etc/wlanpi-model atomically immediately after detection, before
+    platform configuration can restart services or reboot. This restores M4+
+    detection for unprivileged consumers that cannot access the I2C EEPROM.
+  * Prevent the boot-time FPMS restart from deadlocking with hostname and
+    Avahi startup, and order config-at-startup before FPMS.
+  * Keep the boot-only configuration and hostname units from running during
+    package installation or upgrade.
+
+ -- Josh Schmelzle <josh@joshschmelzle.com>  Tue, 22 Sep 2026 12:30:00 -0500
+
+wlanpi-common (1.1.51) unstable; urgency=medium
+
+  * Boot: stop USB/PCIe probes blocking the boot path. lsusb blocks in read()
+    on a USB string-descriptor attribute while a hub port retries enumeration,
+    stalling wlanpi-config-at-startup and the avahi ExecStartPost. Skip the
+    probes at boot when the model is already cached, count USB devices from
+    sysfs, and wrap the remaining probes in timeout.
+  * wlanpi-model: report the M4+ USB mode from the device tree dr_mode, which
+    is world-readable and authoritative, instead of "otg_mode=1" plus the
+    lsusb count. A unit in host mode with otg_mode commented out reported OTG
+    while the hub and Bluetooth were enumerated.
+  * config-at-startup: re-check the USB topology after the 30s OTG wait before
+    flipping mode, so a hub that enumerated during the wait no longer causes an
+    unnecessary reboot, and log every reboot reason through logger by default.
+  * networkinfo: move the LLDP/CDP runtime files out of the shared /tmp into a
+    root-owned runtime directory, publish parsed output atomically, and create
+    captures with mktemp. reachability uses a private temporary directory per
+    run and watchinternet logs to /var/log. This closes a symlink attack where
+    a local user could make the root service truncate any file it can write.
+  * networkinfo: retry the CDP and LLDP capture until a parsable packet
+    arrives. The loop condition was never true, so one missed window meant "no
+    neighbour detected".
+  * portblinker: confirm before bouncing the interface, with -y to skip.
+  * CI: add shellcheck and actionlint, and fix the findings they reported,
+    including backtick invocations that executed a command's output and a
+    ${filenme} typo in two error messages.
+
+ -- Josh Schmelzle <josh@joshschmelzle.com>  Tue, 22 Sep 2026 00:45:00 -0400
+
+wlanpi-common (1.1.50) unstable; urgency=medium
+
+  * Image update check parses and compares calver (YY.MM) releases as well as
+    semver: read the full version from /etc/wlanpi-release, compare with dpkg
+    (prerelease-aware dev < rc < final), and no longer report a "new image" for
+    a two-part version such as 26.02. Keep the cached update notice when the
+    check fails instead of deleting it.
+
+ -- Josh Schmelzle <josh@joshschmelzle.com>  Thu, 17 Sep 2026 14:05:11 -0400
+
+wlanpi-common (1.1.49) unstable; urgency=medium
+
+  * MOTD no longer blocks SSH login. Show only on interactive SSH and local
+    console logins, cap runtime at 0.5s, drop blocking probes (mpstat 1s
+    sample, ping, wlanpi-model probing), read model from boot cache and CPU
+    load from /proc/loadavg. (#86)
+
+ -- Josh Schmelzle <josh@joshschmelzle.com>  Thu, 17 Sep 2026 13:26:00 -0400
+
+wlanpi-common (1.1.48) unstable; urgency=medium
+
+  * Enable pcie-32bit-dma for QCA M.2 adapters on M4+ (#85)
+
+ -- Josh Schmelzle <josh@joshschmelzle.com>  Wed, 15 Sep 2026 16:04:00 -0400
+
 wlanpi-common (1.1.47) unstable; urgency=medium
 
   * wlanpi-reg-domain: drop the removed /etc/default/crda dependency (gone in
