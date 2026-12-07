@@ -26,6 +26,14 @@ fi
 if command -v udevadm >/dev/null && ! ischroot; then
     udevadm control --reload-rules || true
     udevadm trigger --subsystem-match=gpio --subsystem-match=gpiomem --subsystem-match=spidev || true
+    # Bring up USB OTG without a reboot: networkd must know usb0.network
+    # before the udc trigger loads g_ether and usb0 appears.
+    networkctl reload 2>/dev/null || true
+    udevadm trigger --action=add --subsystem-match=udc || true
+fi
+
+if ! ischroot; then
+    /usr/lib/systemd/systemd-sysctl /usr/lib/sysctl.d/90-wlanpi.conf || true
 fi
 
 # Migrate the image-created override now that the package owns the setting.
@@ -45,6 +53,22 @@ if grep -q -E "^?PrintLastLog" /etc/ssh/sshd_config; then
     sudo sed -i "s/^#\?PrintLastLog.*/PrintLastLog no/" /etc/ssh/sshd_config
 else
     echo "PrintLastLog no" >> /etc/ssh/sshd_config
+fi
+
+# Arm the first-boot check only in image builds, so it runs on the image's
+# first completed boot and never after a package upgrade on a device.
+if ischroot; then
+    mkdir -p /var/lib/wlanpi-common
+    touch /var/lib/wlanpi-common/first-boot-check.pending
+fi
+
+if ! ischroot; then
+    SSH_DIR=/etc/ssh /opt/wlanpi-common/wlanpi-rotate-shared-host-keys.sh
+    case $? in
+        10) deb-systemd-invoke try-restart ssh.service || true ;;
+        0) ;;
+        *) echo "Warning: could not replace shipped SSH host keys" >&2 ;;
+    esac
 fi
 
 if ! ischroot; then

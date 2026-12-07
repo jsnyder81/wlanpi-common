@@ -1,3 +1,70 @@
+wlanpi-common (1.1.66) unstable; urgency=medium
+
+  * Behavior change: ARP is now filtered on every interface, not just
+    eth0. Each interface answers ARP only for its own addresses
+    (net.ipv4.conf.all.arp_ignore = 1), so wlan0 and usb0 no longer
+    answer for eth0's address, and ARP requests use the sending
+    interface's address (net.ipv4.conf.all.arp_announce = 2, new).
+    kernel.panic = 1 is unchanged. These now ship in
+    /usr/lib/sysctl.d/90-wlanpi.conf and apply on upgrade, because
+    trixie no longer reads /etc/sysctl.conf, where images used to set
+    them (#148).
+
+ -- jsz <josh@joshschmelzle.com>  Sat, 24 Oct 2026 22:55:23 -0400
+
+wlanpi-common (1.1.65) unstable; urgency=medium
+
+  * wlanpi-bluetooth uses the adapter wlanpi-bluetooth chose
+    (wlanpi-bt-adapter), falling back to hci0 only on older wlanpi-bluetooth.
+    It removes old pairings by BlueZ object path; bluetoothctl paired-devices
+    was removed in BlueZ 5.65, so old pairings were never removed. If any step
+    fails it prints Error and exits 1 without opening the pairing window
+    (#142).
+  * wlanpi-model reports Bluetooth when the only adapter is not hci0 (#142).
+
+ -- Josh Schmelzle <josh@joshschmelzle.com>  Tue, 20 Oct 2026 05:23:31 -0400
+
+wlanpi-common (1.1.64) unstable; urgency=medium
+
+  * Bring back USB OTG networking on the R4, Pro and M4+
+    (WLAN-Pi/pi-gen#123). A udev rule loads g_ether when a USB device
+    controller appears, and usb0 serves DHCP from 198.18.42.1/24, the
+    Go's address (the bullseye images used 169.254.42.1). On the R4,
+    wlanpi-config-at-startup adds dwc2 in peripheral mode for the Pi 4B
+    once and reboots; commenting the line out turns OTG off. The Go is
+    unchanged: wlanpi-usb-ethernet keeps its own gadget and usb0
+    settings.
+  * On an R4, disable the onboard Wi-Fi once, so the USB adapter is
+    wlan0 again; a commented-out line keeps the onboard radio on (#139).
+  * wlanpi-config-at-startup queues its reboot until multi-user.target
+    is up, so first-boot units (root resize, ufw setup) are no longer
+    stopped mid-run, and reboots anyway after 10 minutes if startup
+    hangs (#137).
+
+ -- Josh Schmelzle <josh@joshschmelzle.com>  Tue, 20 Oct 2026 00:42:14 -0400
+
+wlanpi-common (1.1.63) unstable; urgency=medium
+
+  * Simplify the shared SSH host key check added in 1.1.62. It now reads
+    only the public key files, and it moves each new private key before
+    its public key, so a failed replacement leaves the shipped key in
+    place to be found on the next upgrade. postinst passes
+    SSH_DIR=/etc/ssh explicitly.
+
+ -- Josh Schmelzle <josh@joshschmelzle.com>  Tue, 29 Sep 2026 00:52:11 -0400
+
+wlanpi-common (1.1.62) unstable; urgency=medium
+
+  * Replace SSH host keys that were shipped inside the published full
+    images 26.10-dev.3, 26.10-dev.4, 26.10-dev.5, 26.10-dev.6 and
+    26.10-rc.1. Every device flashed from one of those images shared its
+    host keys. On upgrade, a device whose host keys match a shipped key
+    gets new keys and sshd is restarted; SSH clients will warn once that
+    the host key changed. Devices with their own keys are not touched
+    (#134).
+
+ -- Josh Schmelzle <josh@joshschmelzle.com>  Mon, 28 Sep 2026 22:16:34 -0400
+
 wlanpi-common (1.1.61) unstable; urgency=medium
 
   * Stop renaming the Intel BE200 v92 firmware
